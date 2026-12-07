@@ -1,13 +1,19 @@
 def pregunta_11():
-    """
-    La cuarta columna (`codes`) contiene letras minúsculas separadas por
-    comas. Para cada una de esas letras, sume los valores de la segunda
-    columna (`value`) de los registros en los que aparece. Retorne un
-    diccionario `{letra: suma}` con las letras en orden alfabético.
 
-    Ejemplo del formato de la respuesta:
+    import csv
+    import gzip
+    from collections import defaultdict
+    from pathlib import Path
 
-        {"a": 122, "b": 49, "c": 91, ...}
-    """
+    data_path = Path(__file__).resolve().parents[1] / "data" / "data.csv.gz"
+    totals = defaultdict(int)
 
-    raise NotImplementedError
+    with gzip.open(data_path, "rt", encoding="utf-8", newline="") as file:
+        rows = csv.reader(file, delimiter="\t")
+        for row in rows:
+            value = int(row[1])
+            for code in row[3].split(","):
+                if code:
+                    totals[code] += value
+
+    return dict(sorted(totals.items()))
