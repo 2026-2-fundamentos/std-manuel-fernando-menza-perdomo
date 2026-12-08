@@ -1,29 +1,56 @@
 def pregunta_01():
-    """
-    El archivo `data/clusters_report.txt` es un reporte de clústeres de
-    palabras clave pensado para ser leído por una persona, no por un programa:
-    los encabezados ocupan varias líneas, las columnas están alineadas con
-    espacios y la lista de palabras clave de un clúster continúa en las líneas
-    siguientes.
 
-    Su tarea es convertir ese reporte en un DataFrame de Pandas con una fila
-    por clúster y las columnas:
+    import re
+    from pathlib import Path
 
-    - `cluster`: número del clúster, como entero.
-    - `cantidad_de_palabras_clave`: como entero.
-    - `porcentaje_de_palabras_clave`: como número decimal; por ejemplo, el
-      texto `15,9 %` debe quedar como `15.9`.
-    - `principales_palabras_clave`: todas las palabras clave del clúster en un
-      solo texto, separadas por una coma y un único espacio.
+    import pandas as pd
 
-    Retorne el DataFrame.
+    report_path = Path("data") / "clusters_report.txt"
 
-    Ejemplo del formato de la respuesta (se omite la última columna):
+    clusters = []
+    current = None
+    cluster_pattern = re.compile(
+        r"^\s*(\d+)\s+(\d+)\s+(\d+,\d+)\s*%\s*(.*?)\s*$"
+    )
 
-           cluster  cantidad_de_palabras_clave  porcentaje_de_palabras_clave
-        0        1                         105                          15.9
-        1        2                         102                          15.4
-        ...
-    """
+    for raw_line in report_path.read_text(encoding="utf-8").splitlines():
+        match = cluster_pattern.match(raw_line)
+        if match:
+            if current is not None:
+                clusters.append(current)
 
-    raise NotImplementedError
+            cluster, count, percentage, keywords = match.groups()
+            current = {
+                "cluster": int(cluster),
+                "cantidad_de_palabras_clave": int(count),
+                "porcentaje_de_palabras_clave": float(
+                    percentage.replace(",", ".")
+                ),
+                "keywords": [keywords],
+            }
+        elif current is not None:
+            line = raw_line.strip()
+            if line:
+                current["keywords"].append(line)
+
+    if current is not None:
+        clusters.append(current)
+
+    rows = []
+    for cluster in clusters:
+        keywords = " ".join(cluster.pop("keywords"))
+        keywords = re.sub(r"\s+", " ", keywords).strip()
+        keywords = re.sub(r"\s*,\s*", ", ", keywords)
+        keywords = keywords.rstrip(" .")
+        cluster["principales_palabras_clave"] = keywords
+        rows.append(cluster)
+
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "cluster",
+            "cantidad_de_palabras_clave",
+            "porcentaje_de_palabras_clave",
+            "principales_palabras_clave",
+        ],
+    )
