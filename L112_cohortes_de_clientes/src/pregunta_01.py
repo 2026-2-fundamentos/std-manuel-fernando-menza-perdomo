@@ -1,47 +1,106 @@
 import pandas as pd
-
+from pathlib import Path
+import matplotlib.pyplot as plt
+import numpy as np
 
 def build_cohort_analysis() -> pd.DataFrame:
-    """
-    Una tienda quiere saber si sus clientes vuelven a comprar después de su
-    primera compra. Para responder, agrupe a los clientes en cohortes según
-    el mes de su primera compra y mida, mes a mes, qué proporción de cada
-    cohorte vuelve a comprar. Use `data/sales.csv.gz`, que tiene una fila por
-    orden con su cliente (`CustomerID`) y su fecha (`OrderDate`).
+    orders = pd.read_csv(
+        Path("data") / "sales.csv.gz",
+        compression="gzip",
+        parse_dates=["OrderDate"],
+    )
+    orders = orders.dropna(subset=["CustomerID", "OrderDate"]).copy()
+    orders["order_month"] = orders["OrderDate"].dt.to_period("M")
 
-    Use estas definiciones:
+    customer_cohorts = (
+        orders.groupby("CustomerID", as_index=False)["OrderDate"]
+        .min()
+        .rename(columns={"OrderDate": "first_order_date"})
+    )
+    customer_cohorts["cohort_month"] = (
+        customer_cohorts["first_order_date"].dt.to_period("M")
+    )
+    orders = orders.merge(
+        customer_cohorts[["CustomerID", "cohort_month"]],
+        on="CustomerID",
+        how="left",
+        validate="many_to_one",
+    )
+    orders["period_index"] = (
+        (orders["order_month"].dt.year - orders["cohort_month"].dt.year) * 12
+        + orders["order_month"].dt.month
+        - orders["cohort_month"].dt.month
+    )
 
-    - `cohort_month`: el mes de la primera compra del cliente, escrito como
-      `AAAA-MM`.
-    - `period_index`: los meses transcurridos desde `cohort_month`; es 0 en el
-      mes de la primera compra, 1 en el mes siguiente, y así sucesivamente.
-    - `active_customers`: la cantidad de clientes distintos de la cohorte que
-      compraron en ese período.
-    - `cohort_size`: la cantidad de clientes de la cohorte, es decir, sus
-      clientes activos en el período 0.
-    - `retention_rate`: `active_customers` sobre `cohort_size`.
+    activity = orders[
+        ["CustomerID", "cohort_month", "period_index"]
+    ].drop_duplicates()
+    cohort_sizes = customer_cohorts.groupby("cohort_month")["CustomerID"].nunique()
+    retention = (
+        activity.groupby(["cohort_month", "period_index"])["CustomerID"]
+        .nunique()
+        .rename("active_customers")
+        .reset_index()
+    )
+    retention["cohort_size"] = retention["cohort_month"].map(cohort_sizes)
+    retention["retention_rate"] = (
+        retention["active_customers"] / retention["cohort_size"]
+    )
+    retention["cohort_month"] = retention["cohort_month"].astype(str)
+    retention = retention[
+        [
+            "cohort_month",
+            "period_index",
+            "active_customers",
+            "cohort_size",
+            "retention_rate",
+        ]
+    ].sort_values(["cohort_month", "period_index"], ignore_index=True)
 
-    Genere dos archivos en `submission/`:
+    submission_dir = Path("submission")
+    submission_dir.mkdir(parents=True, exist_ok=True)
+    retention.to_csv(submission_dir / "cohort_retention.csv", index=False)
 
-    1. `cohort_retention.csv`, sin el índice de Pandas, con las columnas
-       `cohort_month`, `period_index`, `active_customers`, `cohort_size` y
-       `retention_rate`, y una fila por cada combinación cohorte–período
-       observada, ordenadas por cohorte y período.
+    heatmap = retention.pivot(
+        index="cohort_month",
+        columns="period_index",
+        values="retention_rate",
+    )
+    values = np.ma.masked_invalid(heatmap.to_numpy(dtype=float))
 
-    2. `cohort_retention_heatmap.png`, un mapa de calor de `retention_rate`
-       con una fila por cohorte (eje vertical) y una columna por período
-       (eje horizontal). Muestre los valores como porcentajes. Los períodos
-       que todavía no se pueden observar para una cohorte no significan
-       retención cero: déjelos vacíos en el mapa.
+    figure_width = max(8, heatmap.shape[1] * 0.8)
+    figure_height = max(5, heatmap.shape[0] * 0.45)
+    fig, axis = plt.subplots(figsize=(figure_width, figure_height))
+    colormap = plt.get_cmap("YlGnBu").copy()
+    colormap.set_bad(color="white")
+    image = axis.imshow(values, aspect="auto", cmap=colormap, vmin=0, vmax=1)
 
-    La función también debe retornar la tabla de retención.
+    axis.set_xticks(np.arange(len(heatmap.columns)))
+    axis.set_xticklabels(heatmap.columns.tolist())
+    axis.set_yticks(np.arange(len(heatmap.index)))
+    axis.set_yticklabels(heatmap.index.tolist())
+    axis.set_xlabel("Período desde la primera compra (meses)")
+    axis.set_ylabel("Cohorte")
+    axis.set_title("Retención mensual por cohorte")
 
-    Ejemplo del formato de `cohort_retention.csv`:
+    for row_index in range(values.shape[0]):
+        for column_index in range(values.shape[1]):
+            value = values[row_index, column_index]
+            if not np.ma.is_masked(value):
+                axis.text(
+                    column_index,
+                    row_index,
+                    f"{value:.0%}",
+                    ha="center",
+                    va="center",
+                )
 
-        cohort_month,period_index,active_customers,cohort_size,retention_rate
-        2022-01,0,100,100,1.0
-        2022-01,1,26,100,0.26
-        ...
-    """
+    fig.colorbar(image, ax=axis, label="Retención")
+    fig.tight_layout()
+    fig.savefig(
+        submission_dir / "cohort_retention_heatmap.png",
+        dpi=150,
+    )
+    plt.close(fig)
 
-    raise NotImplementedError
+    return retention
